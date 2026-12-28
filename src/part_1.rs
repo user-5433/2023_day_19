@@ -1,13 +1,12 @@
+
 use std::collections::HashMap;
 use std::fs::read_to_string;
 
 use crate::common::{
     AppError,
     Path,
-    convert_to_paths
+    convert_to_paths,
 };
-
-
 
 
 fn convert_to_tries(
@@ -16,27 +15,33 @@ fn convert_to_tries(
     let mut tries = Vec::new();
 
     for row in tries_data.lines() {
-        if row.trim().is_empty() {
+        let row = row.trim();
+
+        if row.is_empty() {
             continue;
         }
 
+        let row = row
+            .strip_prefix('{')
+            .and_then(|row| row.strip_suffix('}'))
+            .ok_or(AppError::InvalidPathFormat)?;
+
         let mut data = HashMap::new();
 
-        for pair in row
-            .trim()
-            .trim_start_matches('{')
-            .trim_end_matches('}')
-            .split(',')
-        {
+        for pair in row.split(',') {
             let (key, value) = pair
+                .trim()
                 .split_once('=')
                 .ok_or(AppError::InvalidPathFormat)?;
 
             let value = value
+                .trim()
                 .parse::<i32>()
-                .map_err(|_| AppError::InvalidNumber(value.to_string()))?;
+                .map_err(|_| {
+                    AppError::InvalidNumber(value.trim().to_string())
+                })?;
 
-            data.insert(key.to_string(), value);
+            data.insert(key.trim().to_string(), value);
         }
 
         tries.push(data);
@@ -63,19 +68,22 @@ fn convert_data_to_maps() -> Result<
     ))
 }
 
+
 pub fn is_a(
     x: i32,
     m: i32,
     a: i32,
     s: i32,
-    pathes: &HashMap<String, Vec<Path>>,
+    paths: &HashMap<String, Vec<Path>>,
     start_key: &str,
 ) -> Result<bool, AppError> {
-    let paths = pathes
+    let workflow = paths
         .get(start_key)
-        .ok_or_else(|| AppError::MissingWorkflow(start_key.to_string()))?;
+        .ok_or_else(|| {
+            AppError::MissingWorkflow(start_key.to_string())
+        })?;
 
-    for path in paths {
+    for path in workflow {
         let matches = match &path.condition {
             Some(condition) => condition.evaluate(x, m, a, s),
             None => true,
@@ -85,7 +93,7 @@ pub fn is_a(
             return match path.next.as_str() {
                 "A" => Ok(true),
                 "R" => Ok(false),
-                next => is_a(x, m, a, s, pathes, next),
+                next => is_a(x, m, a, s, paths, next),
             };
         }
     }
@@ -93,26 +101,39 @@ pub fn is_a(
     Ok(false)
 }
 
-pub fn sum_1() -> Result<i32, AppError> {
-    let (pathes, tries) = convert_data_to_maps()?;
 
-    let mut total = 0;
+pub fn sum_1() -> Result<i32, AppError> {
+    let (paths, tries) = convert_data_to_maps()?;
+
+    let mut total: i32 = 0;
 
     for data in &tries {
-        let x = *data.get("x")
-            .ok_or_else(|| AppError::MissingAttribute("x".to_string()))?;
+        let x = *data
+            .get("x")
+            .ok_or(AppError::MissingAttribute("x"))?;
 
-        let m = *data.get("m")
-            .ok_or_else(|| AppError::MissingAttribute("m".to_string()))?;
+        let m = *data
+            .get("m")
+            .ok_or(AppError::MissingAttribute("m"))?;
 
-        let a = *data.get("a")
-            .ok_or_else(|| AppError::MissingAttribute("a".to_string()))?;
+        let a = *data
+            .get("a")
+            .ok_or(AppError::MissingAttribute("a"))?;
 
-        let s = *data.get("s")
-            .ok_or_else(|| AppError::MissingAttribute("s".to_string()))?;
+        let s = *data
+            .get("s")
+            .ok_or(AppError::MissingAttribute("s"))?;
 
-        if is_a(x, m, a, s, &pathes, "in")? {
-            total += x + m + a + s;
+        if is_a(x, m, a, s, &paths, "in")? {
+            let rating = x
+                .checked_add(m)
+                .and_then(|v| v.checked_add(a))
+                .and_then(|v| v.checked_add(s))
+                .ok_or(AppError::Overflow)?;
+
+            total = total
+                .checked_add(rating)
+                .ok_or(AppError::Overflow)?;
         }
     }
 

@@ -1,3 +1,4 @@
+
 use std::collections::HashMap;
 use std::fs::read_to_string;
 
@@ -9,6 +10,7 @@ use crate::common::{
     Path,
     convert_to_paths,
 };
+
 
 #[derive(Debug, Clone, Copy)]
 struct Range {
@@ -23,6 +25,7 @@ struct PartRange {
     a: Range,
     s: Range,
 }
+
 
 fn split_range(
     range: Range,
@@ -116,41 +119,61 @@ fn split_part_range(
 }
 
 
-fn count_combinations(ranges: PartRange) -> i64 {
-    let x = (ranges.x.max - ranges.x.min + 1) as i64;
-    let m = (ranges.m.max - ranges.m.min + 1) as i64;
-    let a = (ranges.a.max - ranges.a.min + 1) as i64;
-    let s = (ranges.s.max - ranges.s.min + 1) as i64;
+fn range_size(range: Range) -> Result<i64, AppError> {
+    let size = i64::from(range.max)
+        .checked_sub(i64::from(range.min))
+        .and_then(|v| v.checked_add(1))
+        .ok_or(AppError::Overflow)?;
 
-    x * m * a * s
+    if size < 0 {
+        return Err(AppError::InvalidPathFormat);
+    }
+
+    Ok(size)
+}
+
+fn count_combinations(
+    ranges: PartRange,
+) -> Result<i64, AppError> {
+    let x = range_size(ranges.x)?;
+    let m = range_size(ranges.m)?;
+    let a = range_size(ranges.a)?;
+    let s = range_size(ranges.s)?;
+
+    x.checked_mul(m)
+        .and_then(|v| v.checked_mul(a))
+        .and_then(|v| v.checked_mul(s))
+        .ok_or(AppError::Overflow)
 }
 
 
 fn count_destination(
-    pathes: &HashMap<String, Vec<Path>>,
+    paths: &HashMap<String, Vec<Path>>,
     destination: &str,
     ranges: PartRange,
 ) -> Result<i64, AppError> {
     match destination {
-        "A" => Ok(count_combinations(ranges)),
+        "A" => count_combinations(ranges),
         "R" => Ok(0),
-        next => count_accepted(pathes, next, ranges),
+        next => count_accepted(paths, next, ranges),
     }
 }
 
 fn count_accepted(
-    pathes: &HashMap<String, Vec<Path>>,
+    paths: &HashMap<String, Vec<Path>>,
     start_key: &str,
     ranges: PartRange,
 ) -> Result<i64, AppError> {
-    let paths = pathes
+    let workflow = paths
         .get(start_key)
-        .ok_or_else(|| AppError::MissingWorkflow(start_key.to_string()))?;
+        .ok_or_else(|| {
+            AppError::MissingWorkflow(start_key.to_string())
+        })?;
 
-    let mut total = 0;
+    let mut total: i64 = 0;
     let mut remaining = Some(ranges);
 
-    for path in paths {
+    for path in workflow {
         let Some(current_ranges) = remaining else {
             break;
         };
@@ -161,22 +184,30 @@ fn count_accepted(
                     split_part_range(current_ranges, condition);
 
                 if let Some(matched_ranges) = matched {
-                    total += count_destination(
-                        pathes,
+                    let count = count_destination(
+                        paths,
                         &path.next,
                         matched_ranges,
                     )?;
+
+                    total = total
+                        .checked_add(count)
+                        .ok_or(AppError::Overflow)?;
                 }
 
                 remaining = unmatched;
             }
 
             None => {
-                total += count_destination(
-                    pathes,
+                let count = count_destination(
+                    paths,
                     &path.next,
                     current_ranges,
                 )?;
+
+                total = total
+                    .checked_add(count)
+                    .ok_or(AppError::Overflow)?;
 
                 return Ok(total);
             }
@@ -195,7 +226,7 @@ pub fn sum_2() -> Result<i64, AppError> {
         .or_else(|| content.split_once("\n\n"))
         .ok_or(AppError::MissingSeparator)?;
 
-    let pathes = convert_to_paths(path_data)?;
+    let paths = convert_to_paths(path_data)?;
 
     let initial = PartRange {
         x: Range { min: 1, max: 4000 },
@@ -204,5 +235,5 @@ pub fn sum_2() -> Result<i64, AppError> {
         s: Range { min: 1, max: 4000 },
     };
 
-    count_accepted(&pathes, "in", initial)
+    count_accepted(&paths, "in", initial)
 }

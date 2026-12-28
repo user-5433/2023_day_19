@@ -1,4 +1,7 @@
+
 use std::collections::HashMap;
+use std::str::FromStr;
+
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -16,13 +19,16 @@ pub enum AppError {
     InvalidNumber(String),
 
     #[error("Missing attribute: {0}")]
-    MissingAttribute(String),
+    MissingAttribute(&'static str),
 
     #[error("Missing workflow: {0}")]
     MissingWorkflow(String),
 
     #[error("Could not find separator between paths and tries")]
     MissingSeparator,
+
+    #[error("Integer overflow")]
+    Overflow,
 
     #[error("IO error: {0}")]
     IoError(#[from] std::io::Error),
@@ -53,6 +59,22 @@ pub struct Condition {
     pub value: i32,
 }
 
+
+impl FromStr for Operator {
+    type Err = AppError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "<" => Ok(Operator::Less),
+            ">" => Ok(Operator::Greater),
+            _ => Err(AppError::InvalidOperator(
+                s.chars().next().unwrap_or('?'),
+            )),
+        }
+    }
+}
+
+
 impl Attribute {
     pub fn from_char(c: char) -> Result<Self, AppError> {
         match c {
@@ -64,7 +86,13 @@ impl Attribute {
         }
     }
 
-    pub fn get_value(&self, x: i32, m: i32, a: i32, s: i32) -> i32 {
+    pub fn get_value(
+        &self,
+        x: i32,
+        m: i32,
+        a: i32,
+        s: i32,
+    ) -> i32 {
         match self {
             Attribute::X => x,
             Attribute::M => m,
@@ -76,7 +104,13 @@ impl Attribute {
 
 
 impl Condition {
-    pub fn evaluate(&self, x: i32, m: i32, a: i32, s: i32) -> bool {
+    pub fn evaluate(
+        &self,
+        x: i32,
+        m: i32,
+        a: i32,
+        s: i32,
+    ) -> bool {
         let current = self.attribute.get_value(x, m, a, s);
 
         match self.operator {
@@ -93,13 +127,17 @@ pub fn convert_to_paths(
     let mut paths = HashMap::new();
 
     for row in path_data.lines() {
-        if row.trim().is_empty() {
+        let row = row.trim();
+
+        if row.is_empty() {
             continue;
         }
 
         let (key, others) = row
             .split_once('{')
             .ok_or(AppError::InvalidPathFormat)?;
+
+        let key = key.trim();
 
         let others = others
             .strip_suffix('}')
@@ -108,28 +146,30 @@ pub fn convert_to_paths(
         let mut row_paths = Vec::new();
 
         for part in others.split(',') {
+            let part = part.trim();
+
             if let Some((condition, dest)) = part.split_once(':') {
                 let mut chars = condition.chars();
 
                 let attribute = Attribute::from_char(
-                    chars.next().ok_or(AppError::InvalidPathFormat)?
+                    chars.next().ok_or(AppError::InvalidPathFormat)?,
                 )?;
 
                 let operator_char = chars
                     .next()
                     .ok_or(AppError::InvalidPathFormat)?;
 
-                let operator = match operator_char {
-                    '<' => Operator::Less,
-                    '>' => Operator::Greater,
-                    c => return Err(AppError::InvalidOperator(c)),
-                };
+                let operator = operator_char
+                    .to_string()
+                    .parse::<Operator>()?;
 
                 let value_str = chars.as_str();
 
                 let value = value_str
                     .parse::<i32>()
-                    .map_err(|_| AppError::InvalidNumber(value_str.to_string()))?;
+                    .map_err(|_| {
+                        AppError::InvalidNumber(value_str.to_string())
+                    })?;
 
                 row_paths.push(Path {
                     condition: Some(Condition {
@@ -137,7 +177,7 @@ pub fn convert_to_paths(
                         operator,
                         value,
                     }),
-                    next: dest.to_string(),
+                    next: dest.trim().to_string(),
                 });
             } else {
                 row_paths.push(Path {
@@ -152,4 +192,3 @@ pub fn convert_to_paths(
 
     Ok(paths)
 }
-
